@@ -467,7 +467,7 @@ operations:
     path: native
     req: [RC-CORE-PIPE-007]
     expected: "play(async) returns true; backend notifies PlaybackState::PLAYING and sets the async out-param"
-    case: "L4PipelineTransportDataPathTests.PlayPauseStopStateMachine"
+    case: "L4PipelineTransportDataPathTests.PlayPauseStopStateMachine (+ .FreshPipelinesPlayAfterRepeatedTeardown for recreation)"
     status: covered
 
   - op: pause
@@ -476,7 +476,7 @@ operations:
     path: native
     req: [RC-CORE-PIPE-008]
     expected: "pause() returns true, must not block, and notifies PlaybackState::PAUSED"
-    case: "L4PipelineTransportDataPathTests.PlayPauseStopStateMachine"
+    case: "L4PipelineTransportDataPathTests.PlayPauseStopStateMachine (+ .FreshPipelinesPlayAfterRepeatedTeardown for recreation)"
     status: covered
 
   - op: stop
@@ -485,7 +485,7 @@ operations:
     path: native
     req: [RC-CORE-PIPE-009]
     expected: "stop() returns true and must not block; the STOPPED notification is observed-if-delivered (not guaranteed on a live backend)"
-    case: "L4PipelineTransportDataPathTests.PlayPauseStopStateMachine"
+    case: "L4PipelineTransportDataPathTests.PlayPauseStopStateMachine (+ .FreshPipelinesPlayAfterRepeatedTeardown for recreation)"
     status: covered
     # The STOPPED notification rides a GStreamer bus state-changed(NULL) message
     # that the pipeline's default auto-flush-bus races against: set_state(NULL) is
@@ -510,7 +510,7 @@ operations:
     path: native
     req: [RC-CORE-PIPE-011]
     expected: "Before start: sets the start position and returns true. After start: seeks without blocking; backend notifies SEEKING then SEEK_DONE"
-    case: "L4PipelineTransportDataPathTests.SetPositionSetsStartThenSeeksWhilePlaying"
+    case: "L4PipelineTransportDataPathTests.SetPositionSetsStartThenSeeksWhilePlaying (+ L4PipelineAuxDataPathTests.RepeatedFlushesNotifyAndRecoverThroughSeek after repeated flushes)"
     status: covered
 
   - op: getPosition
@@ -741,7 +741,7 @@ operations:
     path: native
     req: [RC-CORE-PIPE-025]
     expected: "flush(sourceId, resetTime, async) returns true and the client receives notifySourceFlushed(sourceId)"
-    case: "L4PipelineAuxDataPathTests.FlushEmitsSourceFlushed"
+    case: "L4PipelineAuxDataPathTests.FlushEmitsSourceFlushed (+ .RepeatedFlushesNotifyAndRecoverThroughSeek for repeated notifications and recovery)"
     status: covered
 
   - op: setSourcePosition

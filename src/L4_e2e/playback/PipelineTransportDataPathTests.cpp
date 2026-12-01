@@ -58,6 +58,8 @@
 
 using namespace firebolt::rialto;
 using rialto::conformance::AacElementaryStream;
+using rialto::conformance::bindFeedingPipeline;
+using rialto::conformance::FeedingPipeline;
 using rialto::conformance::FeedingMediaPipelineClient;
 using rialto::conformance::generateAacAdtsStream;
 using rialto::conformance::NativeClientSurface;
@@ -91,7 +93,7 @@ constexpr std::chrono::milliseconds kNonBlockBound{5000};
  * so each case drives the transport step it asserts. Returns nullptr if any setup
  * step fails (the caller fatal-asserts the result).
  */
-std::unique_ptr<IMediaPipeline> loadAndAttachAudio(const std::shared_ptr<FeedingMediaPipelineClient> &client,
+FeedingPipeline loadAndAttachAudio(const std::shared_ptr<FeedingMediaPipelineClient> &client,
                                                    const AacElementaryStream &stream, int32_t &sourceIdOut)
 {
     auto factory = IMediaPipelineFactory::createFactory();
@@ -99,10 +101,9 @@ std::unique_ptr<IMediaPipeline> loadAndAttachAudio(const std::shared_ptr<Feeding
         return nullptr;
 
     VideoRequirements requirements{kMaxWidth, kMaxHeight};
-    std::unique_ptr<IMediaPipeline> pipeline = factory->createMediaPipeline(client, requirements);
+    FeedingPipeline pipeline = bindFeedingPipeline(factory->createMediaPipeline(client, requirements), client);
     if (!pipeline)
         return nullptr;
-    client->setPipeline(pipeline.get());
 
     if (!pipeline->load(MediaType::MSE, "", "mse://1", false))
         return nullptr;
@@ -151,7 +152,7 @@ UT_ADD_TEST(L4PipelineTransportDataPathTests, PlayPauseStopStateMachine)
 
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = loadAndAttachAudio(client, stream, sourceId);
+    FeedingPipeline pipeline = loadAndAttachAudio(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     UT_ASSERT_TRUE(pipeline->allSourcesAttached());
@@ -190,6 +191,49 @@ UT_ADD_TEST(L4PipelineTransportDataPathTests, PlayPauseStopStateMachine)
 }
 
 /**
+ * RC-CORE-PIPE-007 / -008 / -009 — releasing one realised pipeline must not
+ * prevent the next from playing. Each cycle has a fresh client so remembered
+ * PLAYING/PAUSED notifications cannot mask a failed recreation.
+ */
+UT_ADD_TEST(L4PipelineTransportDataPathTests, FreshPipelinesPlayAfterRepeatedTeardown)
+{
+    CONFORMANCE_CORE_TEST();
+
+    AacElementaryStream stream = generateAacAdtsStream(kLifecycleFrames);
+    UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
+
+    for (int cycle = 0; cycle < 3; ++cycle)
+    {
+        auto client = std::make_shared<FeedingMediaPipelineClient>();
+        int32_t sourceId = -1;
+        FeedingPipeline pipeline = loadAndAttachAudio(client, stream, sourceId);
+        UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
+        UT_ASSERT_TRUE_FATAL(pipeline->allSourcesAttached());
+
+        bool async = false;
+        UT_ASSERT_TRUE_FATAL(pipeline->play(async));
+        UT_ASSERT_TRUE_FATAL(client->waitForPlaybackState(PlaybackState::PLAYING, kPlayingTimeout));
+
+        const auto pauseStart = std::chrono::steady_clock::now();
+        const bool pauseOk = pipeline->pause();
+        const auto pauseElapsed = std::chrono::steady_clock::now() - pauseStart;
+        UT_ASSERT_TRUE_FATAL(pauseOk);
+        UT_ASSERT_TRUE(pauseElapsed < kNonBlockBound);
+        UT_ASSERT_TRUE_FATAL(client->waitForPlaybackState(PlaybackState::PAUSED, kStateTimeout));
+        UT_ASSERT_FALSE(client->sawPlaybackState(PlaybackState::FAILURE));
+        UT_ASSERT_EQUAL(client->playbackErrorCount(), size_t{0});
+
+        const auto stopStart = std::chrono::steady_clock::now();
+        const bool stopOk = pipeline->stop();
+        const auto stopElapsed = std::chrono::steady_clock::now() - stopStart;
+        UT_ASSERT_TRUE_FATAL(stopOk);
+        UT_ASSERT_TRUE(stopElapsed < kNonBlockBound);
+        pipeline.reset();
+        UT_LOG("[transport] fresh pipeline cycle %d released", cycle + 1);
+    }
+}
+
+/**
  * RC-CORE-PIPE-010 — setPlaybackRate(rate) returns true for a backend-supported
  * rate. The server applies a rate only once the pipeline is PLAYING (below that
  * it postpones), so the case drives to PLAYING first and then sets 2.0 — the
@@ -204,7 +248,7 @@ UT_ADD_TEST(L4PipelineTransportDataPathTests, SetPlaybackRateSucceedsWhilePlayin
 
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = loadAndAttachAudio(client, stream, sourceId);
+    FeedingPipeline pipeline = loadAndAttachAudio(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     UT_ASSERT_TRUE(pipeline->allSourcesAttached());
@@ -234,7 +278,7 @@ UT_ADD_TEST(L4PipelineTransportDataPathTests, SetPositionSetsStartThenSeeksWhile
 
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = loadAndAttachAudio(client, stream, sourceId);
+    FeedingPipeline pipeline = loadAndAttachAudio(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // Branch 1: before playback starts, setPosition sets the start position.

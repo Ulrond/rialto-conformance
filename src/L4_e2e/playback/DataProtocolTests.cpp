@@ -51,6 +51,8 @@
 
 using namespace firebolt::rialto;
 using rialto::conformance::AacElementaryStream;
+using rialto::conformance::bindFeedingPipeline;
+using rialto::conformance::FeedingPipeline;
 using rialto::conformance::FeedingMediaPipelineClient;
 using rialto::conformance::generateAacAdtsStream;
 using rialto::conformance::NativeClientSurface;
@@ -70,7 +72,7 @@ constexpr std::chrono::milliseconds kEosTimeout{20000};
 constexpr std::chrono::milliseconds kUnderflowTimeout{15000};
 
 /// Same bring-up as the transport cases: realized pipeline, PLAYING.
-std::unique_ptr<IMediaPipeline> driveToPlaying(const std::shared_ptr<FeedingMediaPipelineClient> &client,
+FeedingPipeline driveToPlaying(const std::shared_ptr<FeedingMediaPipelineClient> &client,
                                                const AacElementaryStream &stream, int32_t &sourceIdOut)
 {
     auto factory = IMediaPipelineFactory::createFactory();
@@ -78,10 +80,9 @@ std::unique_ptr<IMediaPipeline> driveToPlaying(const std::shared_ptr<FeedingMedi
         return nullptr;
 
     VideoRequirements requirements{kMaxWidth, kMaxHeight};
-    std::unique_ptr<IMediaPipeline> pipeline = factory->createMediaPipeline(client, requirements);
+    FeedingPipeline pipeline = bindFeedingPipeline(factory->createMediaPipeline(client, requirements), client);
     if (!pipeline)
         return nullptr;
-    client->setPipeline(pipeline.get());
 
     if (!pipeline->load(MediaType::MSE, "", "mse://1", false))
         return nullptr;
@@ -128,7 +129,7 @@ UT_ADD_TEST(L4DataProtocolTests, NeedDataProtocolIsWellFormed)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     const auto log = client->needDataLog();
@@ -174,7 +175,7 @@ UT_ADD_TEST(L4DataProtocolTests, HaveDataEosDrivesEndOfStream)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // The feed exhausts the short stream and answers haveData(EOS); the pipeline
@@ -200,7 +201,7 @@ UT_ADD_TEST(L4DataProtocolTests, CleanRunNetworkStateVocabulary)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // Run to end-of-stream so the full clean lifecycle is observed.
@@ -242,7 +243,7 @@ UT_ADD_TEST(L4DataProtocolTests, StarvationIsToleratedAndEventsObserved)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     UT_LOG("[data-protocol] first-frame notification observed=%d", client->sawFirstFrame(sourceId));

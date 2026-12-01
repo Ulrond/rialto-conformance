@@ -256,8 +256,22 @@ H264AvcElementaryStream generateH264AvcStream(int numFrames)
     return stream;
 }
 
+void FeedingPipelineDeleter::operator()(IMediaPipeline *pipeline) const
+{
+    client->setPipeline(nullptr);
+    delete pipeline;
+}
+
+FeedingPipeline bindFeedingPipeline(std::unique_ptr<IMediaPipeline> pipeline,
+                                   const std::shared_ptr<FeedingMediaPipelineClient> &client)
+{
+    client->setPipeline(pipeline.get());
+    return FeedingPipeline{pipeline.release(), FeedingPipelineDeleter{client}};
+}
+
 void FeedingMediaPipelineClient::setPipeline(IMediaPipeline *pipeline)
 {
+    std::lock_guard<std::mutex> feedLock(m_feedMutex);
     std::lock_guard<std::mutex> lock(m_mutex);
     m_pipeline = pipeline;
 }
@@ -293,6 +307,7 @@ bool FeedingMediaPipelineClient::sawPlaybackState(PlaybackState state)
 void FeedingMediaPipelineClient::notifyNeedMediaData(int32_t sourceId, size_t frameCount, uint32_t needDataRequestId,
                                                      const std::shared_ptr<MediaPlayerShmInfo> &shmInfo)
 {
+    std::lock_guard<std::mutex> feedLock(m_feedMutex);
     // Build the batch of segments to offer this round, without advancing the feed
     // cursor: the cursor only moves for segments the server actually accepts.
     std::vector<std::unique_ptr<IMediaPipeline::MediaSegment>> batch;
@@ -577,7 +592,7 @@ void FeedingMediaPipelineClient::notifySourceFlushed(int32_t sourceId)
 {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_flushedSources.insert(sourceId);
+        ++m_pendingFlushNotifications[sourceId];
     }
     m_cv.notify_all();
 }
@@ -585,7 +600,12 @@ void FeedingMediaPipelineClient::notifySourceFlushed(int32_t sourceId)
 bool FeedingMediaPipelineClient::waitForSourceFlushed(int32_t sourceId, std::chrono::milliseconds timeout)
 {
     std::unique_lock<std::mutex> lock(m_mutex);
-    return m_cv.wait_for(lock, timeout, [&] { return m_flushedSources.count(sourceId) != 0; });
+    if (!m_cv.wait_for(lock, timeout, [&] { return m_pendingFlushNotifications.count(sourceId) != 0; }))
+        return false;
+    auto pending = m_pendingFlushNotifications.find(sourceId);
+    if (--pending->second == 0)
+        m_pendingFlushNotifications.erase(pending);
+    return true;
 }
 void FeedingMediaPipelineClient::notifyPlaybackInfo(const PlaybackInfo &) {}
 
