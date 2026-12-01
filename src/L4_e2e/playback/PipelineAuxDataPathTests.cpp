@@ -52,6 +52,8 @@
 
 using namespace firebolt::rialto;
 using rialto::conformance::AacElementaryStream;
+using rialto::conformance::bindFeedingPipeline;
+using rialto::conformance::FeedingPipeline;
 using rialto::conformance::FeedingMediaPipelineClient;
 using rialto::conformance::generateAacAdtsStream;
 using rialto::conformance::NativeClientSurface;
@@ -81,7 +83,7 @@ using ::rialto::conformance::pollUntilApplied;
  * PLAYING. Returns the realized pipeline (nullptr on any failure) and writes the
  * attached source id.
  */
-std::unique_ptr<IMediaPipeline> driveToPlaying(const std::shared_ptr<FeedingMediaPipelineClient> &client,
+FeedingPipeline driveToPlaying(const std::shared_ptr<FeedingMediaPipelineClient> &client,
                                                const AacElementaryStream &stream, int32_t &sourceIdOut)
 {
     auto factory = IMediaPipelineFactory::createFactory();
@@ -89,10 +91,9 @@ std::unique_ptr<IMediaPipeline> driveToPlaying(const std::shared_ptr<FeedingMedi
         return nullptr;
 
     VideoRequirements requirements{kMaxWidth, kMaxHeight};
-    std::unique_ptr<IMediaPipeline> pipeline = factory->createMediaPipeline(client, requirements);
+    FeedingPipeline pipeline = bindFeedingPipeline(factory->createMediaPipeline(client, requirements), client);
     if (!pipeline)
         return nullptr;
-    client->setPipeline(pipeline.get());
 
     if (!pipeline->load(MediaType::MSE, "", "mse://1", false))
         return nullptr;
@@ -137,7 +138,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, VolumeRoundTripsOnRealizedPipeline)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     constexpr double kTarget = 0.5;
@@ -167,7 +168,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, MuteRoundTripsPerSource)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // Each write applies asynchronously on the server's worker thread; poll the
@@ -195,7 +196,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, SetVideoWindowAcceptsGeometry)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     UT_ASSERT_TRUE(pipeline->setVideoWindow(0, 0, 1280, 720));
@@ -216,7 +217,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, FlushEmitsSourceFlushed)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     bool async = false;
@@ -225,6 +226,51 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, FlushEmitsSourceFlushed)
     UT_LOG("[aux] flush ok (async=%d), notifySourceFlushed received", async);
 
     pipeline->stop();
+    pipeline.reset();
+}
+
+/**
+ * RC-CORE-PIPE-025 / -011 — each completed flush needs a fresh notification;
+ * after repeated flushes the source can seek and resume advancing its position.
+ * This is public recovery coverage, not an assertion about internal GST segments.
+ */
+UT_ADD_TEST(L4PipelineAuxDataPathTests, RepeatedFlushesNotifyAndRecoverThroughSeek)
+{
+    CONFORMANCE_CORE_TEST();
+
+    AacElementaryStream stream = generateAacAdtsStream(kAuxFrames);
+    UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
+    auto client = std::make_shared<FeedingMediaPipelineClient>();
+    int32_t sourceId = -1;
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
+    UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
+
+    for (int cycle = 0; cycle < 3; ++cycle)
+    {
+        bool async = false;
+        UT_ASSERT_TRUE_FATAL(pipeline->flush(sourceId, true, async));
+        UT_ASSERT_TRUE_FATAL(client->waitForSourceFlushed(sourceId, kNotifyTimeout));
+        UT_LOG("[aux] repeated flush %d completed (async=%d)", cycle + 1, async);
+    }
+
+    const size_t acceptedBeforeSeek = client->addSegmentOkCount();
+    client->rewindSource(sourceId);
+    UT_ASSERT_TRUE_FATAL(pipeline->setPosition(0));
+    UT_ASSERT_TRUE_FATAL(client->waitForPlaybackState(PlaybackState::SEEK_DONE, kPlayingTimeout));
+    UT_ASSERT_TRUE_FATAL(pollUntilApplied([&] { return client->addSegmentOkCount() > acceptedBeforeSeek; }));
+
+    int64_t startPosition = -1;
+    UT_ASSERT_TRUE_FATAL(pollUntilApplied(
+        [&] { return pipeline->getPosition(startPosition) && startPosition >= 0; }));
+    UT_ASSERT_TRUE(pollUntilApplied(
+        [&] {
+            int64_t position = -1;
+            return pipeline->getPosition(position) && position > startPosition;
+        }));
+    UT_ASSERT_FALSE(client->sawPlaybackState(PlaybackState::FAILURE));
+    UT_ASSERT_EQUAL(client->playbackErrorCount(), size_t{0});
+
+    UT_ASSERT_TRUE(pipeline->stop());
     pipeline.reset();
 }
 
@@ -241,7 +287,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, SetSourcePositionSucceeds)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     UT_ASSERT_TRUE(pipeline->setSourcePosition(sourceId, 0, false, 1.0));
@@ -262,7 +308,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, ProcessAudioGapSucceeds)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // A ~21ms gap at the current position, AAC audio.
@@ -290,7 +336,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, BufferingLimitConformsWhenSupported)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     constexpr uint32_t kLimitMs = 5000;
@@ -329,7 +375,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, UseBufferingRoundTrips)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // The write applies asynchronously (queued to the worker thread, applied to
@@ -354,7 +400,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, RenderFrameSucceedsOnceLoaded)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // Preroll context: move to PAUSED first, then request the frame render.
@@ -382,7 +428,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, SetLowLatencyIsAccepted)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     UT_ASSERT_TRUE(pipeline->setLowLatency(true));
@@ -404,7 +450,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, SyncRoundTrips)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     UT_ASSERT_TRUE(pipeline->setSync(true));
@@ -432,9 +478,8 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, SetSyncOffAcceptedBeforePlaying)
     auto factory = IMediaPipelineFactory::createFactory();
     UT_ASSERT_NOT_NULL_FATAL(factory.get());
     VideoRequirements requirements{kMaxWidth, kMaxHeight};
-    std::unique_ptr<IMediaPipeline> pipeline = factory->createMediaPipeline(client, requirements);
+    FeedingPipeline pipeline = bindFeedingPipeline(factory->createMediaPipeline(client, requirements), client);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
-    client->setPipeline(pipeline.get());
 
     UT_ASSERT_TRUE(pipeline->load(MediaType::MSE, "", "mse://1", false));
 
@@ -466,7 +511,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, StreamSyncModeConformsWhenSupported)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     constexpr int32_t kMode = 1; // immediate next-frame sync
@@ -504,7 +549,7 @@ UT_ADD_TEST(L4PipelineAuxDataPathTests, SwitchSourceAcceptsNewAudioSource)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     AudioConfig audioConfig;

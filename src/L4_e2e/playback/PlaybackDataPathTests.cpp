@@ -53,6 +53,8 @@
 
 using namespace firebolt::rialto;
 using rialto::conformance::AacElementaryStream;
+using rialto::conformance::bindFeedingPipeline;
+using rialto::conformance::FeedingPipeline;
 using rialto::conformance::FeedingMediaPipelineClient;
 using rialto::conformance::generateAacAdtsStream;
 using rialto::conformance::NativeClientSurface;
@@ -104,9 +106,8 @@ UT_ADD_TEST(L4PlaybackDataPathTests, GetPositionSucceedsOncePlaying)
     UT_ASSERT_NOT_NULL_FATAL(factory.get());
 
     VideoRequirements requirements{kMaxWidth, kMaxHeight};
-    std::unique_ptr<IMediaPipeline> pipeline = factory->createMediaPipeline(client, requirements);
+    FeedingPipeline pipeline = bindFeedingPipeline(factory->createMediaPipeline(client, requirements), client);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
-    client->setPipeline(pipeline.get());
 
     // Before the backend is realized, getPosition has no position to report and
     // returns false — the baseline the realized-pipeline contract is measured against.
@@ -189,9 +190,8 @@ UT_ADD_TEST(L4PlaybackDataPathTests, GetDurationNotDeterminableForStreamSource)
     UT_ASSERT_NOT_NULL_FATAL(factory.get());
 
     VideoRequirements requirements{kMaxWidth, kMaxHeight};
-    std::unique_ptr<IMediaPipeline> pipeline = factory->createMediaPipeline(client, requirements);
+    FeedingPipeline pipeline = bindFeedingPipeline(factory->createMediaPipeline(client, requirements), client);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
-    client->setPipeline(pipeline.get());
 
     // Before the backend is realized, getDuration returns false — the baseline.
     int64_t freshDuration = 0;
@@ -263,9 +263,8 @@ UT_ADD_TEST(L4PlaybackDataPathTests, GetStatsSucceedsOncePlaying)
     UT_ASSERT_NOT_NULL_FATAL(factory.get());
 
     VideoRequirements requirements{kMaxWidth, kMaxHeight};
-    std::unique_ptr<IMediaPipeline> pipeline = factory->createMediaPipeline(client, requirements);
+    FeedingPipeline pipeline = bindFeedingPipeline(factory->createMediaPipeline(client, requirements), client);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
-    client->setPipeline(pipeline.get());
 
     // Before the backend is realized (and before any source exists), getStats has
     // no source to report on and returns false — the baseline the realized-pipeline

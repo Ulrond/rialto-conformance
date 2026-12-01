@@ -50,6 +50,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <vector>
@@ -138,27 +139,33 @@ struct H264AvcElementaryStream
  */
 H264AvcElementaryStream generateH264AvcStream(int numFrames = 30);
 
+class FeedingMediaPipelineClient;
+
+struct FeedingPipelineDeleter
+{
+    std::shared_ptr<FeedingMediaPipelineClient> client;
+    void operator()(firebolt::rialto::IMediaPipeline *pipeline) const;
+};
+
+using FeedingPipeline = std::unique_ptr<firebolt::rialto::IMediaPipeline, FeedingPipelineDeleter>;
+
 /**
  * An IMediaPipelineClient that feeds a resolved elementary stream to a live
  * RialtoServer and records the playback-state notifications.
  *
- * Usage: create the client, create the pipeline bound to it, attach a source,
+ * Usage: create the client, bindFeedingPipeline() to manage its pipeline, attach a source,
  * register the source's stream with addAudioSource(id, stream), then
  * allSourcesAttached() + play(). The server's notifyNeedMediaData callbacks
  * (delivered on the client IPC thread) are answered here by adding segments and
  * calling haveData; when a source's frames are exhausted the feed reports EOS.
  *
- * The pipeline must outlive the client's feeding activity: destroy the pipeline
- * (which stops need-data callbacks) before releasing the client.
+ * The managed owner drains in-flight feeding and detaches the client before
+ * destroying the pipeline, including on an early assertion return.
  */
 class FeedingMediaPipelineClient : public firebolt::rialto::IMediaPipelineClient
 {
 public:
     FeedingMediaPipelineClient() = default;
-
-    /// Bind the pipeline the feed calls addSegment/haveData on. Must be set
-    /// before allSourcesAttached()/play() so an early need-data can be answered.
-    void setPipeline(firebolt::rialto::IMediaPipeline *pipeline);
 
     /// Register the stream to feed for a source id returned by attachSource().
     void addAudioSource(int32_t sourceId, const AacElementaryStream &stream);
@@ -175,8 +182,9 @@ public:
     /// True if @p state has been notified at any point.
     bool sawPlaybackState(firebolt::rialto::PlaybackState state);
 
-    /// Block until notifySourceFlushed(@p sourceId) has been received, up to
-    /// @p timeout. @retval true if the flush notification was observed.
+    /// Consume one pending notifySourceFlushed(@p sourceId), waiting up to
+    /// @p timeout. Each successful wait consumes exactly one notification.
+    /// @retval true if a notification was consumed.
     bool waitForSourceFlushed(int32_t sourceId, std::chrono::milliseconds timeout);
 
     // --- Data-protocol observation (RC-CORE-DATA-*) --------------------------
@@ -291,6 +299,13 @@ public:
     void notifyPlaybackInfo(const firebolt::rialto::PlaybackInfo &playbackInfo) override;
 
 private:
+    friend struct FeedingPipelineDeleter;
+    friend FeedingPipeline bindFeedingPipeline(
+        std::unique_ptr<firebolt::rialto::IMediaPipeline> pipeline,
+        const std::shared_ptr<FeedingMediaPipelineClient> &client);
+
+    void setPipeline(firebolt::rialto::IMediaPipeline *pipeline);
+
     /// Per-source feed cursor over the registered stream.
     struct SourceFeed
     {
@@ -298,12 +313,14 @@ private:
         size_t nextFrame = 0;
     };
 
+    // Lock before m_mutex; binding/teardown waits for the entire feeding callback.
+    std::mutex m_feedMutex;
     std::mutex m_mutex;
     std::condition_variable m_cv;
     firebolt::rialto::IMediaPipeline *m_pipeline = nullptr;
     std::map<int32_t, SourceFeed> m_feeds;
     std::set<firebolt::rialto::PlaybackState> m_statesSeen;
-    std::set<int32_t> m_flushedSources;
+    std::map<int32_t, size_t> m_pendingFlushNotifications;
 
     // Data-protocol observation.
     std::vector<NeedDataRecord> m_needDataLog;
@@ -337,6 +354,10 @@ private:
     firebolt::rialto::PlaybackState m_lastState = firebolt::rialto::PlaybackState::UNKNOWN;
     firebolt::rialto::PlaybackState m_stateAtLastError = firebolt::rialto::PlaybackState::UNKNOWN;
 };
+
+/// Bind one pipeline per feed client and quiesce feeding before its destruction.
+FeedingPipeline bindFeedingPipeline(std::unique_ptr<firebolt::rialto::IMediaPipeline> pipeline,
+                                   const std::shared_ptr<FeedingMediaPipelineClient> &client);
 
 } // namespace rialto::conformance
 

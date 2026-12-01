@@ -56,6 +56,8 @@
 
 using namespace firebolt::rialto;
 using rialto::conformance::AacElementaryStream;
+using rialto::conformance::bindFeedingPipeline;
+using rialto::conformance::FeedingPipeline;
 using rialto::conformance::FeedingMediaPipelineClient;
 using rialto::conformance::generateAacAdtsStream;
 using rialto::conformance::NativeClientSurface;
@@ -83,7 +85,7 @@ constexpr std::chrono::milliseconds kCancelTimeout{5000};
 constexpr uint32_t kUnissuedRequestId = 0x7FFFFFF0u;
 
 /// Same bring-up as the other data-path cases: realized pipeline, PLAYING.
-std::unique_ptr<IMediaPipeline> driveToPlaying(const std::shared_ptr<FeedingMediaPipelineClient> &client,
+FeedingPipeline driveToPlaying(const std::shared_ptr<FeedingMediaPipelineClient> &client,
                                                const AacElementaryStream &stream, int32_t &sourceIdOut)
 {
     auto factory = IMediaPipelineFactory::createFactory();
@@ -91,10 +93,9 @@ std::unique_ptr<IMediaPipeline> driveToPlaying(const std::shared_ptr<FeedingMedi
         return nullptr;
 
     VideoRequirements requirements{kMaxWidth, kMaxHeight};
-    std::unique_ptr<IMediaPipeline> pipeline = factory->createMediaPipeline(client, requirements);
+    FeedingPipeline pipeline = bindFeedingPipeline(factory->createMediaPipeline(client, requirements), client);
     if (!pipeline)
         return nullptr;
-    client->setPipeline(pipeline.get());
 
     if (!pipeline->load(MediaType::MSE, "", "mse://1", false))
         return nullptr;
@@ -156,7 +157,7 @@ UT_ADD_TEST(L4DataFaultTests, NoSpaceIsNotAnErrorAndTheSegmentIsResent)
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     client->setOversupply(kFillOversupply); // offer the whole stream in one round
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // Let several need-data rounds go by, so a segment rejected in one round has
@@ -206,7 +207,7 @@ UT_ADD_TEST(L4DataFaultTests, AddSegmentWithAnUnissuedRequestIdIsAnError)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // A well-formed segment, offered against a request that does not exist.
@@ -246,7 +247,7 @@ UT_ADD_TEST(L4DataFaultTests, CancelledNeedDataIsNotAnError)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     const size_t requestsBefore = client->needDataLog().size();
@@ -293,7 +294,7 @@ UT_ADD_TEST(L4DataFaultTests, NonFatalPlaybackErrorLeavesStateUnchanged)
     UT_ASSERT_TRUE_FATAL(!stream.frames.empty());
     auto client = std::make_shared<FeedingMediaPipelineClient>();
     int32_t sourceId = -1;
-    std::unique_ptr<IMediaPipeline> pipeline = driveToPlaying(client, stream, sourceId);
+    FeedingPipeline pipeline = driveToPlaying(client, stream, sourceId);
     UT_ASSERT_NOT_NULL_FATAL(pipeline.get());
 
     // Corrupt from here on, so the run is known to have been playing first.
