@@ -1,0 +1,46 @@
+# Copyright 2026 RDK Management
+# SPDX-License-Identifier: Apache-2.0
+#
+# Hardware Feature Profile (HFP) — vts-llama, conservative first pass.
+#
+# Every optional feature is off, so only the mandatory common surface runs
+# unconditionally and every gated case self-skips. Turn a toggle on only once
+# the platform is shown to support that feature. Named by
+# deviceConfig.llama.yaml `conformance.hfp`; the host ships it to the target,
+# which loads it with -p. Schema: hfp.schema.yaml.
+
+hfp:
+  schemaVersion: 1
+  platform: "vts-llama"           # descriptive label only
+
+  control:
+    stateToggle: false            # real hardware: no ServerManagerSim to drive
+
+  codecs:
+    video:
+      hevc:        false
+      vp9:         false
+      av1:         false
+      dolbyvision: false
+    audio:
+      eac3:      false
+      ac4:       false
+      opus:      false
+      rawLayout: false
+
+  webaudio:
+    playout: false
+
+  drm:
+    clearkey:        false
+    widevine:        false
+    playready:       false
+    fairplay:        false
+    secureVideoPath: false
+
+  passthrough:
+    hdr:   false
+    hfr:   false
+    uhd4k: false
+    uhd8k: false
+    atmos: false
