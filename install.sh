@@ -101,10 +101,34 @@ install_reqs()
     done
 }
 
-if python3 -m venv --help >/dev/null 2>&1; then
+# The venv belongs to the HOST, which is where raft runs. A container build
+# (sc-build.sh, sc-run.sh) mounts the same tree, so a venv made in there has its
+# interpreter link pointing at the container's python, and the host sees none of
+# its packages (#128). Skip it inside a container, and recreate a host venv made
+# for a different python.
+# python_raft pins (pillow 10.2.0, PyYAML 6.0.1) have no builds past python
+# 3.12, so pick the newest supported interpreter on PATH; RAFT_PYTHON overrides.
+RAFT_PY="${RAFT_PYTHON:-}"
+if [ -z "${RAFT_PY}" ]; then
+    for cand in python3.12 python3.11 python3.10 python3; do
+        if command -v "${cand}" >/dev/null 2>&1; then RAFT_PY="${cand}"; break; fi
+    done
+fi
+# Resolve symlinks: a venv made through a link (uv's ~/.local/bin/python3.x)
+# cannot find the interpreter's standard library.
+RAFT_PY="$(readlink -f "$(command -v "${RAFT_PY}")")"
+host_py="$("${RAFT_PY}" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+venv_py="$(sed -n 's/^version[_a-z]* *= *\([0-9]*\.[0-9]*\).*/\1/p' "${VENV_DIR}/pyvenv.cfg" 2>/dev/null | head -1 || true)"
+if [ -f /.dockerenv ]; then
+    echo "[install.sh] in a container — leaving the host venv (python_venv/) alone"
+elif "${RAFT_PY}" -m venv --help >/dev/null 2>&1; then
+    if [ -x "${VENV_DIR}/bin/python" ] && [ -n "${venv_py}" ] && [ "${venv_py}" != "${host_py}" ]; then
+        echo "[install.sh] python_venv/ was made for python ${venv_py}, ${RAFT_PY} is ${host_py} — recreating"
+        rm -rf "${VENV_DIR}"
+    fi
     if [ ! -x "${VENV_DIR}/bin/python" ]; then
-        echo "[install.sh] creating host venv -> python_venv/ (isolated raft deps)"
-        python3 -m venv "${VENV_DIR}"
+        echo "[install.sh] creating host venv -> python_venv/ with ${RAFT_PY} (isolated raft deps)"
+        "${RAFT_PY}" -m venv "${VENV_DIR}"
     fi
     "${VENV_DIR}/bin/python" -m pip install -q --upgrade pip >/dev/null 2>&1 || true
     install_reqs "${VENV_DIR}/bin/python" -m pip
