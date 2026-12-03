@@ -10,7 +10,8 @@
 #   RIALTO_CONFORMANCE_TIER=core ./build/bin/rialto_conformance -a \
 #       -p profiles/hfp.linux.yaml
 #
-# The host-side deviceConfig.linux.yaml points at this file (file:// URL) via its
+# The linux-emulator and linux-native slots (cpe1, cpe2) in
+# ../raft/device_config.yml point at this file (file:// URL) via their
 # `conformance.hfp` field; the software gate loads it directly. Set a toggle false
 # if the local software build does not provide that feature. Schema: hfp.schema.yaml.
 
