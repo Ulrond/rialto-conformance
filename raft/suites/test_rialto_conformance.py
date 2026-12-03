@@ -81,8 +81,16 @@ SCOPES = ["full", "L1", "L2", "L3", "L4"]
 class RialtoConformance(RAFTUnitTestCase):
     """Deploy, launch, run and adjudicate the conformance binary on a config-named target."""
 
+    # The slot's lifecycle cases own the console themselves: before the first
+    # the slot may not exist yet, and after the last it is gone.
+    SLOT_CASES = ("test_00_slot_up", "test_99_slot_down")
+
     def setUp(self):
+        self.session_open = False
+        if self._testMethodName in self.SLOT_CASES:
+            return
         self.dut.session.open()
+        self.session_open = True
         # Each phase gets its own interactive channel: tearDown closes the client,
         # and the console reuses whatever channel it holds rather than noticing
         # that one died with it — the next write would go to a closed socket.
@@ -131,8 +139,28 @@ class RialtoConformance(RAFTUnitTestCase):
         self.local_results = os.path.join(REPO_ROOT, "logs", "results")
         os.makedirs(self.local_results, exist_ok=True)
 
+    # --- slot up ------------------------------------------------------------
+    def test_00_slot_up(self):
+        """Power the slot on and prove its console answers (issue #116).
+
+        The slot's lifecycle is python_raft's power seam: a `powerSwitch:` block on
+        the slot in rack_config.yml. A slot without one is treated as always on,
+        and this case still proves its console answers.
+        """
+        power = self.dut.powerControl
+        if power is None:
+            self.log.step("slot up: no powerSwitch — the slot is always on")
+        else:
+            self.log.step("slot up: powering the slot on")
+            self.assertTrue(power.powerOn(), "the slot's powerSwitch failed to power it on")
+        self.dut.session.open()
+        self.session_open = True
+        self.dut.session.open_interactive_shell()
+        out = self._on_target("true", "SLOT_UP_", timeout=30)
+        self.assertIn("SLOT_UP_0", out, f"the slot's console does not answer\n--- output ---\n{out}")
+
     # --- deploy -------------------------------------------------------------
-    def test_00_deploy_package(self):
+    def test_10_deploy_package(self):
         """Install a PREBUILT package onto the target (or accept a pre-placed one)."""
         if self.deploy_mode == "none":
             self.log.step("deploy: none — using the package already on the target")
@@ -158,7 +186,7 @@ class RialtoConformance(RAFTUnitTestCase):
         )
 
     # --- launch -------------------------------------------------------------
-    def test_05_launch_target(self):
+    def test_20_launch_target(self):
         """Bring the target environment up with the slot's `launch` command."""
         if not self.launch_cmd:
             self.log.step("launch: none configured — assuming the target is already up")
@@ -174,7 +202,7 @@ class RialtoConformance(RAFTUnitTestCase):
         )
 
     # --- run + adjudicate ---------------------------------------------------
-    def test_10_run_conformance(self):
+    def test_30_run_conformance(self):
         """Run the selected scope against the launched target and parse xUnit."""
         remote_xml = f"{self.results_dir}/rialto_conformance.xml"
         self._on_target(f"mkdir -p {self.results_dir}", "RESULTS_DIR_DONE_", timeout=15)
@@ -221,8 +249,26 @@ class RialtoConformance(RAFTUnitTestCase):
 
         self._adjudicate(local_xml)
 
+    # --- slot down ----------------------------------------------------------
+    def test_99_slot_down(self):
+        """Power the slot off again, whatever the verdict (issue #116).
+
+        RIALTO_CONFORMANCE_KEEP_SLOT=1 (./test.sh --keep-slot) leaves it up, for
+        debugging and for the iterate-fast loop.
+        """
+        power = self.dut.powerControl
+        if power is None:
+            self.log.step("slot down: no powerSwitch — nothing to power off")
+            return
+        if os.environ.get("RIALTO_CONFORMANCE_KEEP_SLOT") == "1":
+            self.log.step("slot down: kept up (RIALTO_CONFORMANCE_KEEP_SLOT=1)")
+            return
+        self.log.step("slot down: powering the slot off")
+        self.assertTrue(power.powerOff(), "the slot's powerSwitch failed to power it off")
+
     def tearDown(self):
-        self.dut.session.close()
+        if self.session_open:
+            self.dut.session.close()
 
     # --- helpers ------------------------------------------------------------
     def _on_target(self, command, marker, timeout):

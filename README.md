@@ -117,12 +117,16 @@ image, the pinned checkouts).
 
 ```bash
 ./sc-build.sh                        # 1. build the software Rialto + the suite + the package
-./emulator.sh up                     # 2. turn the container into a target
-./test.sh --slot linux-emulator      # 3. run the gate against it
-./emulator.sh down                   # 4. stop it
+./test.sh --slot linux-emulator      # 2. power the container target up, run the gate, power it down
 ```
 
-Expect `117 cases, 0 failed, 0 errored, 5 skipped`.
+Expect `124 cases, 0 failed, 0 errored, 5 skipped`.
+
+The slot's lifecycle is python_raft's power seam: the `linux-emulator` slot in
+[raft/rack_config.yml](raft/rack_config.yml) has a `powerSwitch:` of
+`type: command` that runs `./emulator.sh up` and `./emulator.sh down` on the
+host. `./test.sh --keep-slot` leaves it up afterwards, and `./emulator.sh` still
+works by hand.
 
 | Script | What it does |
 |---|---|
@@ -176,8 +180,8 @@ in place and rebuild:
 ```bash
 $EDITOR framework/rialto/media/client/main/source/MediaPipeline.cpp
 ./sc-build.sh                       # rebuilds Rialto, then the suite against it
-./emulator.sh down && ./emulator.sh up   # reinstall it in the target container
-./test.sh --slot linux-emulator     # does the change still conform?
+./emulator.sh down                  # drop a target kept up with --keep-slot
+./test.sh --slot linux-emulator     # reinstalls it and asks: does the change still conform?
 ```
 
 Four things to know before you do:
@@ -309,8 +313,8 @@ RIALTO_CONFORMANCE_SCOPE=L1 ./sc-run.sh     # one level
 
 This is the *dev loop*, not a second test path: it uses the same `build.sh`, the
 same `launch-target.sh` and the same packaged binary that raft uses, without the
-ssh hop. For the gate, use `./emulator.sh up` and `./test.sh --slot
-linux-emulator` — same container, reached as a target.
+ssh hop. For the gate, use `./test.sh --slot linux-emulator` — same container,
+reached as a target, powered up and down by the run.
 
 ## Test levels (scope of test, not platform)
 
