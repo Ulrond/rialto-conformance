@@ -104,8 +104,16 @@ void MseSinkFeed::enoughData(GstAppSrc * /*src*/, gpointer /*user*/) {}
 
 void MseSinkFeed::pushNextFrame()
 {
+    std::lock_guard<std::mutex> lock(m_feedMutex);
     if (m_eosSignalled || m_stream.frames.empty())
         return;
+    if (!m_collectionAccepted && m_framesPushed >= 1)
+    {
+        // Hold the feed until startPlaying() has the collection accepted (#125);
+        // appsrc will not ask again, so releaseFeed() resumes it.
+        m_feedParked = true;
+        return;
+    }
 
     // Replay the frame list indefinitely so the source never ends on its own; a
     // per-loop PTS offset keeps timestamps monotonic. The pipeline stays PLAYING
@@ -126,10 +134,25 @@ void MseSinkFeed::pushNextFrame()
     // push-buffer takes ownership; it drives the sink chain on this (appsrc) thread,
     // so the sink's bounded-queue backpressure never blocks the test thread.
     gst_app_src_push_buffer(GST_APP_SRC(m_appsrc), buffer);
+    ++m_framesPushed;
+}
+
+void MseSinkFeed::releaseFeed()
+{
+    bool resume = false;
+    {
+        std::lock_guard<std::mutex> lock(m_feedMutex);
+        m_collectionAccepted = true;
+        resume = m_feedParked;
+        m_feedParked = false;
+    }
+    if (resume)
+        pushNextFrame();
 }
 
 void MseSinkFeed::signalEos()
 {
+    std::lock_guard<std::mutex> lock(m_feedMutex);
     if (!m_eosSignalled && m_appsrc != nullptr)
     {
         m_eosSignalled = true;
@@ -201,6 +224,7 @@ bool MseSinkFeed::startPlaying(std::chrono::milliseconds timeout)
     }
     if (!reported)
         return false;
+    releaseFeed();
 
     // Wait out the async preroll to PLAYING (or an error) within the remaining
     // budget. appsrc keeps feeding on its own thread meanwhile.
