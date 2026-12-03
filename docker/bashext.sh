@@ -16,7 +16,11 @@ path_prepend()
 }
 
 # repo_flow / sc live here on SC dev hosts; harmless if absent.
-[ -d /opt/repo_flow ] && path_prepend /opt/repo_flow
+# An if, not `[ ] &&`: sc sources this file as `source bashext.sh && <cmd>`,
+# so a non-zero last status here would skip the command (#128).
+if [ -d /opt/repo_flow ]; then
+    path_prepend /opt/repo_flow
+fi
 
 # Note: the suite's runtime library paths (libut_control, the locally-built
 # libRialtoClient, the rialtomse*sink plugin via GST_PLUGIN_PATH) are set by the

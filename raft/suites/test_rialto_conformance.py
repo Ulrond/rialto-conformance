@@ -373,7 +373,9 @@ class RialtoConformance(RAFTUnitTestCase):
         if key:
             if not os.path.isabs(key):
                 key = os.path.join(REPO_ROOT, key)
-            cmd += ["-i", key]
+            # Only this key: an agent offering its own keys first can use up
+            # the server's MaxAuthTries before this one is tried.
+            cmd += ["-i", key, "-o", "IdentitiesOnly=yes"]
         subprocess.run(cmd + [src, dst], check=True)
 
     def _adjudicate(self, xml_path):
