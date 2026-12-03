@@ -61,10 +61,41 @@ for arg in "$@"; do
     esac
 done
 
+# ut-core 5.1.0 never writes .d dependency files, so make cannot see that an
+# object depends on a header: change a header and only the .cpp files that
+# changed are rebuilt, linked against objects compiled for the old layout (#132).
+# Fingerprint every header the suite compiles against, plus the pins, and drop
+# this target's objects when the fingerprint moves.
+TARGET_NAME="linux"
+for arg in ${MAKE_ARGS[@]+"${MAKE_ARGS[@]}"}; do
+    case "${arg}" in TARGET=*) TARGET_NAME="${arg#TARGET=}" ;; esac
+done
+OBJ_DIR="${ROOT_DIR}/build/${TARGET_NAME}/obj"
+STAMP="${ROOT_DIR}/build/${TARGET_NAME}/.header-fingerprint"
+case " ${MAKE_ARGS[*]-} " in
+    *" clean "*|*" cleanall "*) ;;
+    *)
+        fingerprint="$(cd "${ROOT_DIR}" && {
+            find include src framework/.native-install/include \
+                 -type f \( -name '*.h' -o -name '*.hpp' \) 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum
+            sha256sum framework.lock
+        } | sha256sum | cut -d' ' -f1)"
+        if [ -d "${OBJ_DIR}" ] && [ "$(cat "${STAMP}" 2>/dev/null)" != "${fingerprint}" ]; then
+            echo "[build.sh] headers or pins changed since the last build — rebuilding every object"
+            rm -rf "${OBJ_DIR}"
+        fi
+        ;;
+esac
+
 echo "[build.sh] building (VARIANT=CPP) ${MAKE_ARGS[*]-}"
 # Safe expansion: pass MAKE_ARGS only when non-empty (an empty "${a[@]:-}" expands
 # to a single empty argument, which make rejects as an invalid file name).
 make -C "${ROOT_DIR}" VARIANT=CPP ${MAKE_ARGS[@]+"${MAKE_ARGS[@]}"}
+
+case " ${MAKE_ARGS[*]-} " in
+    *" clean "*|*" cleanall "*) ;;
+    *) mkdir -p "$(dirname "${STAMP}")" && printf '%s\n' "${fingerprint}" > "${STAMP}" ;;
+esac
 
 echo "[build.sh] done -> ${ROOT_DIR}/build/bin/rialto_conformance"
 
