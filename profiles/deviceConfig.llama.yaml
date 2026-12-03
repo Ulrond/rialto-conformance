@@ -1,22 +1,31 @@
-# deviceConfig for vts-llama (Amlogic armv7l real target) — conservative first pass.
-# Optional features OFF so only the mandatory common surface runs unconditionally.
+# Copyright 2026 RDK Management
+# SPDX-License-Identifier: Apache-2.0
+#
+# deviceConfig for vts-llama (armv7l real target) — HOST-ONLY.
+#
+# Copy to raft/device_config.yml for a vts-llama run. Rialto is installed and
+# running on the box already, so nothing is launched or torn down. The
+# capability gate is not here: it is the HFP named by `conformance.hfp`, which
+# the host fetches and ships to the target for `-p`. This first pass points at
+# the in-repo copy (hfp.llama.yaml, every optional feature off); repoint it at
+# the platform owner's URL once they host one. Schema:
+# deviceConfig.schema.yaml.
+
 deviceConfig:
   cpe1:
-    platform: "amlogic"
+    platform: "vts-llama"     # config-named target instance — not a SoC family
     model: "vts-llama"
     prompt: "$ "
-    rialto:
-      control:
-        stateToggle: false
-      codecs:
-        video: {hevc: false, vp9: false, av1: false}
-        audio: {eac3: false, ac4: false, opus: false}
-      webaudio:
-        playout: false
-      drm:
-        clearkey: false
-        widevine: false
-        playready: false
-        fairplay: false
-        secureVideoPath: false
-      passthrough: {hdr: false, hfr: false, uhd4k: false, uhd8k: false, atmos: false}
+
+    conformance:
+      installDir: "/opt/rialto-conformance"
+      binary:     "rialto_conformance"
+      resultsDir: "/opt/rialto-conformance/results"
+      hfp: "file://profiles/hfp.llama.yaml"
+
+      deploy:  "fetch"
+      package: "build/dist/rialto-conformance-*.tar.gz"
+
+      launch:   ""
+      teardown: ""
+      envFile:  ""
