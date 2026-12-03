@@ -37,6 +37,7 @@
 #   ./test.sh --scope L1                        # one level (L1|L2|L3|L4|full)
 #   ./test.sh --tier all                        # core | extended | all
 #   ./test.sh --slot lab-box-2 --scope L4 --tier core
+#   ./test.sh --slot linux-emulator --keep-slot # leave the slot powered on after
 #   ./test.sh --config raft/rack_config.yml --rack rack1 --slot reference-target
 #   ./test.sh -- --any-extra-raft-arg           # rest passes through to raft
 
@@ -65,6 +66,7 @@ while [ $# -gt 0 ]; do
         --config)            CONFIG="${2:?--config needs a file}"; shift 2 ;;
         --scope)             SCOPE="${2:?--scope needs a value}"; shift 2 ;;
         --tier)              TIER="${2:?--tier needs a value}"; shift 2 ;;
+        --keep-slot)         export RIALTO_CONFORMANCE_KEEP_SLOT=1; shift ;;
         --)                  shift; PASS+=("$@"); break ;;
         -h|--help)           usage; exit 0 ;;
         *)                   PASS+=("$1"); shift ;;

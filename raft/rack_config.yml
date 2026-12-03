@@ -9,7 +9,7 @@
 # which slot ./test.sh selects.
 #
 #   ./test.sh --slot linux-emulator                  # software Rialto, SC container
-#                                                    # (./emulator.sh up first)
+#                                                    # (the suite powers it up)
 #   ./test.sh --slot linux-native                    # a Linux VM / box
 #   ./test.sh --slot reference-target                # a real target
 #   ./test.sh --slot linux-native --scope L1 --tier core
@@ -42,7 +42,7 @@ rackConfig:
     description: "rialto-conformance targets"
 
     # The software Rialto emulator: the SC container, stood up as a target by
-    # ./emulator.sh up (issue #107). The container runs with --net=host, so its
+    # ./emulator.sh up (issue #107), which the slot's powerSwitch runs (#116). The container runs with --net=host, so its
     # sshd is on a LOOPBACK-ONLY port of this box; the login user, its password
     # and its key are all created by the bring-up, which is why this slot needs
     # no per-engineer editing.
@@ -65,6 +65,16 @@ rackConfig:
                   password: "rialto"
                   key: "build/emulator/id_ed25519"
                   prompt: "$ "
+            # The slot's lifecycle is python_raft's power seam (issue #116): the
+            # suite powers the slot on before the run and off after it, whatever
+            # the verdict. `type: command` runs these on the HOST, from the
+            # directory ./test.sh runs in. A slot with no powerSwitch is treated
+            # as always on.
+            powerSwitch:
+              type: "command"
+              onCommand:  "./emulator.sh up"
+              offCommand: "./emulator.sh down"
+              timeout: 900
 
     # A render-capable Linux VM or box with Rialto installed on it — which can be
     # THIS machine: leave the ip at 127.0.0.1, put your own username in, and make
