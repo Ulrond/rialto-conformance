@@ -160,7 +160,9 @@ say "starting sshd on 127.0.0.1:${SSH_PORT}"
 sudo /usr/sbin/sshd -f "${SSHD_CONF}"
 
 # --- prove the hop before declaring the target ready ------------------------
-SSH_OPTS=(-i "${KEY}" -p "${SSH_PORT}" -o BatchMode=yes -o StrictHostKeyChecking=no
+# IdentitiesOnly: a host agent with several keys would otherwise use up
+# sshd's MaxAuthTries before the slot key is offered.
+SSH_OPTS=(-i "${KEY}" -o IdentitiesOnly=yes -p "${SSH_PORT}" -o BatchMode=yes -o StrictHostKeyChecking=no
           -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
 for _ in $(seq 1 50); do
     if ssh "${SSH_OPTS[@]}" "${TARGET_USER}@127.0.0.1" true 2>/dev/null; then break; fi

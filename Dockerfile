@@ -53,8 +53,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # `./test.sh --slot linux-emulator` reaches the emulator over the same ssh hop it
 # uses for a VM or a real box (issue #107). openssh-client provides the scp the
 # adjudicator uses to ship the package.
+# git-lfs: the container sees the host's ~/.gitconfig through the home mount,
+# so a host-wide LFS hook (core.hooksPath) fires on every clone in install.sh
+# and fails the build when git-lfs is missing (issue #128).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git ca-certificates wget curl gnupg sudo locales \
+        git git-lfs ca-certificates wget curl gnupg sudo locales \
         openssh-server openssh-client \
         build-essential cmake pkg-config \
         unzip zip patch autoconf automake libtool m4 \
