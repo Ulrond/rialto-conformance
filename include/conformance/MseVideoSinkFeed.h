@@ -46,6 +46,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <mutex>
 
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
@@ -111,6 +112,18 @@ private:
     size_t m_loopCount = 0;         ///< times the frame list has been replayed
     int64_t m_streamDurationNs = 0; ///< PTS offset added per replay loop
     bool m_eosSignalled = false;
+
+    // The feed is held after its first frame (which carries the CAPS) until the
+    // sink has accepted the stream collection (#125). The collection is sent from
+    // the test thread as a serialized event and needs the sink pad's stream lock;
+    // if appsrc filled the sink's bounded queue first, its streaming thread would
+    // hold that lock waiting for the server to pull, and the server pulls only
+    // after the collection lands: a deadlock with no timeout.
+    std::mutex m_feedMutex;
+    bool m_collectionAccepted = false;
+    bool m_feedParked = false;
+    size_t m_framesPushed = 0;
+    void releaseFeed();
 
     GstElement *m_pipeline = nullptr;
     GstElement *m_appsrc = nullptr;
