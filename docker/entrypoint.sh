@@ -31,7 +31,8 @@ fi
 # fine, but this keeps parity with SC dev images).
 echo "${USER_NAME} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${USER_NAME} && chmod 0440 /etc/sudoers.d/${USER_NAME}
 
-echo "source /usr/local/bin/bashext.sh" >> "${HOME}/.bashrc" 2>/dev/null || true
+# bashext.sh is loaded from /etc/bash.bashrc (see Dockerfile). Never write to
+# $HOME here: sc bind-mounts the host home, so it is the host's file (#139).
 
 # Source any env, then run any scripts, dropped into /etc/entrypoint.d.
 shopt -s nullglob
