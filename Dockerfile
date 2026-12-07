@@ -78,7 +78,11 @@ RUN curl -fsSL "https://github.com/tianon/gosu/releases/download/1.19/gosu-$(dpk
 # SC-compatible helpers so `sc docker run` maps the caller as the in-container
 # user (files in the mounted workspace stay owned by you, not root).
 COPY docker/entrypoint.sh docker/bashext.sh /usr/local/bin/
-RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/bashext.sh && mkdir -p /etc/entrypoint.d
+# Load bashext.sh in interactive container shells from the image's own
+# /etc/bash.bashrc, never from $HOME/.bashrc: sc bind-mounts the host home,
+# so writing there pollutes the host on every run (#139).
+RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/bashext.sh && mkdir -p /etc/entrypoint.d \
+    && echo '[ -r /usr/local/bin/bashext.sh ] && . /usr/local/bin/bashext.sh' >> /etc/bash.bashrc
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["echo 'rialto-conformance build env. Run via ./sc-run.sh or: sc docker run -l <img> -- \"<cmds>\"'"]
